@@ -24,7 +24,21 @@ SUPABASE_URL   = os.environ.get("SUPABASE_URL", "")
 SUPABASE_KEY   = os.environ.get("SUPABASE_KEY", "")  # any valid key for this project
 OLLAMA_URL     = os.environ.get("OLLAMA_URL", "http://ollama:11434")
 OLLAMA_MODEL   = os.environ.get("OLLAMA_MODEL", "qwen2.5:0.5b")
-CHECK_INTERVAL = int(os.environ.get("CHECK_INTERVAL", "60"))
+def positive_int_env(name: str, default: int, minimum: int = 1) -> int:
+    """Parse a positive integer setting and reject unsafe/invalid intervals."""
+    raw = os.environ.get(name, str(default))
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        log.warning("%s=%r is invalid; using %s", name, raw, default)
+        return default
+    if value < minimum:
+        log.warning("%s=%r is below minimum %s; using %s", name, raw, minimum, default)
+        return default
+    return value
+
+
+CHECK_INTERVAL = positive_int_env("CHECK_INTERVAL", 60, minimum=10)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -40,6 +54,8 @@ COOLDOWN_SECONDS = 600
 
 # ── Coolify ────────────────────────────────────────────────────────────────────
 async def get_apps() -> list[dict]:
+    if not COOLIFY_URL or not COOLIFY_TOKEN:
+        raise RuntimeError("COOLIFY_URL and COOLIFY_TOKEN must both be configured")
     async with httpx.AsyncClient(timeout=15) as c:
         r = await c.get(
             f"{COOLIFY_URL}/api/v1/applications",
