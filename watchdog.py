@@ -30,10 +30,10 @@ def positive_int_env(name: str, default: int, minimum: int = 1) -> int:
     try:
         value = int(raw)
     except (TypeError, ValueError):
-        log.warning("%s=%r is invalid; using %s", name, raw, default)
+        logging.warning("%s=%r is invalid; using %s", name, raw, default)
         return default
     if value < minimum:
-        log.warning("%s=%r is below minimum %s; using %s", name, raw, minimum, default)
+        logging.warning("%s=%r is below minimum %s; using %s", name, raw, minimum, default)
         return default
     return value
 
