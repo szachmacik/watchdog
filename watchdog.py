@@ -24,7 +24,11 @@ SUPABASE_URL   = os.environ.get("SUPABASE_URL", "")
 SUPABASE_KEY   = os.environ.get("SUPABASE_KEY", "")  # any valid key for this project
 OLLAMA_URL     = os.environ.get("OLLAMA_URL", "http://ollama:11434")
 OLLAMA_MODEL   = os.environ.get("OLLAMA_MODEL", "qwen2.5:0.5b")
-CHECK_INTERVAL = int(os.environ.get("CHECK_INTERVAL", "60"))
+try:
+    CHECK_INTERVAL = int(os.environ.get("CHECK_INTERVAL", "60"))
+except ValueError:
+    CHECK_INTERVAL = 60
+CHECK_INTERVAL = max(10, min(CHECK_INTERVAL, 3600))
 
 logging.basicConfig(
     level=logging.INFO,
@@ -129,7 +133,27 @@ critical = crash-looping or core service down. warning = single exit."""
                 start, end = raw.find("["), raw.rfind("]")+1
                 if start >= 0 and end > start:
                     items = json.loads(raw[start:end])
-                    return {i.get("app",""): i for i in items}
+                    if not isinstance(items, list):
+                        return {}
+                    normalized: dict[str, dict] = {}
+                    for item in items:
+                        if not isinstance(item, dict):
+                            continue
+                        app_name = item.get("app")
+                        if not isinstance(app_name, str) or not app_name:
+                            continue
+                        severity = item.get("severity", "warning")
+                        if severity not in ("warning", "critical"):
+                            severity = "warning"
+                        cause = item.get("likely_cause", "Unknown")
+                        if not isinstance(cause, str):
+                            cause = "Unknown"
+                        normalized[app_name] = {
+                            "app": app_name[:128],
+                            "severity": severity,
+                            "likely_cause": cause[:500],
+                        }
+                    return normalized
     except Exception as ex:
         log.warning(f"Ollama: {ex}")
     return {}
