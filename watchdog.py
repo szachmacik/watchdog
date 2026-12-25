@@ -125,7 +125,7 @@ def normalize_ollama_results(items: object, allowed_apps: set[str]) -> dict[str,
         cause = item.get("likely_cause")
         if not isinstance(app_name, str) or app_name not in allowed_apps:
             continue
-        if severity not in {"warning", "critical"} or not isinstance(cause, str):
+        if not isinstance(severity, str) or severity not in {"warning", "critical"} or not isinstance(cause, str):
             continue
         normalized[app_name] = {
             "app": app_name,
