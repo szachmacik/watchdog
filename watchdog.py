@@ -24,7 +24,10 @@ SUPABASE_URL   = os.environ.get("SUPABASE_URL", "")
 SUPABASE_KEY   = os.environ.get("SUPABASE_KEY", "")  # any valid key for this project
 OLLAMA_URL     = os.environ.get("OLLAMA_URL", "http://ollama:11434")
 OLLAMA_MODEL   = os.environ.get("OLLAMA_MODEL", "qwen2.5:0.5b")
-CHECK_INTERVAL = int(os.environ.get("CHECK_INTERVAL", "60"))
+try:
+    CHECK_INTERVAL = max(30, min(int(os.environ.get("CHECK_INTERVAL", "60")), 3600))
+except ValueError:
+    CHECK_INTERVAL = 60
 
 logging.basicConfig(
     level=logging.INFO,
@@ -109,6 +112,29 @@ async def ollama_available() -> bool:
     except Exception:
         return False
 
+def normalize_ollama_results(items: object, allowed_apps: set[str]) -> dict[str, dict]:
+    """Accept only bounded, schema-valid model output for apps in the current snapshot."""
+    if not isinstance(items, list):
+        return {}
+    normalized: dict[str, dict] = {}
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        app_name = item.get("app")
+        severity = item.get("severity")
+        cause = item.get("likely_cause")
+        if not isinstance(app_name, str) or app_name not in allowed_apps:
+            continue
+        if not isinstance(severity, str) or severity not in {"warning", "critical"} or not isinstance(cause, str):
+            continue
+        normalized[app_name] = {
+            "app": app_name,
+            "severity": severity,
+            "likely_cause": cause[:500],
+        }
+    return normalized
+
+
 async def ollama_analyze(broken: list[dict]) -> dict[str, dict]:
     summary = "\n".join([f"- {a['name']}: {a['status']} (restarts:{a['restarts']})"
                          for a in broken])
@@ -129,7 +155,8 @@ critical = crash-looping or core service down. warning = single exit."""
                 start, end = raw.find("["), raw.rfind("]")+1
                 if start >= 0 and end > start:
                     items = json.loads(raw[start:end])
-                    return {i.get("app",""): i for i in items}
+                    allowed_apps = {app["name"] for app in broken if isinstance(app.get("name"), str)}
+                    return normalize_ollama_results(items, allowed_apps)
     except Exception as ex:
         log.warning(f"Ollama: {ex}")
     return {}
@@ -164,9 +191,10 @@ async def check_cycle():
             del alert_cooldown[a["uuid"]]
         last_seen[a["uuid"]] = a["status"]
 
-    # Snapshots (fire-and-forget for all apps)
-    for app in apps:
-        asyncio.create_task(save_snapshot(app))
+    # Persist snapshots in bounded batches; avoid untracked fire-and-forget tasks.
+    for offset in range(0, len(apps), 10):
+        batch = apps[offset:offset + 10]
+        await asyncio.gather(*(save_snapshot(app) for app in batch), return_exceptions=True)
 
     if not broken:
         return
